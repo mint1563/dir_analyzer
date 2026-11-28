@@ -78,6 +78,7 @@ struct ExtStat {
     by_folder: HashMap<String, u64>,
 }
 
+#[derive(Clone)]
 struct ScanResult {
     root_path: PathBuf,
     root_node: TreeNode,
@@ -154,7 +155,7 @@ impl eframe::App for DiskAnalyzerApp {
                 self.is_scanning = false;
                 self.rx = None;
             } else {
-                ctx.request_repaint(); // スキャン中はアニメーション更新
+                ctx.request_repaint();
             }
         }
 
@@ -430,11 +431,11 @@ fn draw_treemap(ui: &mut egui::Ui, rect: egui::Rect, node: &TreeNode) -> Option<
         }
 
         let mut base_color = if child.app_type.is_some() {
-            egui::Color32::from_rgb(45, 135, 185) // アプリ識別されたフォルダは強調色
+            egui::Color32::from_rgb(45, 135, 185)
         } else if child.is_dir {
             palette[idx % palette.len()]
         } else {
-            egui::Color32::from_rgb(75, 80, 92) // 通常ファイルは落ち着いたグレー系
+            egui::Color32::from_rgb(75, 80, 92)
         };
 
         let id = ui.make_persistent_id(("treemap_item", idx, &child.name));
@@ -448,7 +449,7 @@ fn draw_treemap(ui: &mut egui::Ui, rect: egui::Rect, node: &TreeNode) -> Option<
         painter.rect_stroke(
             draw_rect,
             3.0,
-            egui::Stroke::new(1.0, egui::Color32::from_black_alpha(90)),
+            egui::Stroke::new(1.0_f32, egui::Color32::from_black_alpha(90)),
         );
 
         // ブロックが十分大きければラベルを描画
@@ -468,8 +469,8 @@ fn draw_treemap(ui: &mut egui::Ui, rect: egui::Rect, node: &TreeNode) -> Option<
             );
         }
 
-        // ホバー時のツールチップ詳細表示
-        item_resp.on_hover_ui(|ui| {
+        // ホバー時のツールチップ詳細表示（所有権を受け取り直す）
+        let item_resp = item_resp.on_hover_ui(|ui| {
             ui.strong(&child.name);
             ui.label(format!("容量: {}", format_size(child.size)));
             if let Some(ref app) = child.app_type {
