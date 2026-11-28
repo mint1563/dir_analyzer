@@ -1,0 +1,1326 @@
+<!DOCTYPE html>
+<html lang="ja" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DiskScope — フォルダ容量・拡張子・アプリ識別ビジュアライザー</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Inter"', '"Noto Sans JP"', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          },
+          colors: {
+            slate: {
+              850: '#151e32',
+              900: '#0f172a',
+              950: '#090d16',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      background-color: #090d16;
+      color: #f1f5f9;
+      overflow-x: hidden;
+    }
+    /* カスタムスクロールバー */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.6);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #475569;
+    }
+    .sunburst-slice {
+      transition: opacity 0.18s ease, transform 0.18s ease, filter 0.18s ease;
+      cursor: pointer;
+    }
+    .sunburst-slice:hover {
+      filter: brightness(1.18);
+    }
+    .treemap-rect {
+      transition: filter 0.15s ease, stroke-width 0.15s ease;
+      cursor: pointer;
+    }
+    .treemap-rect:hover {
+      filter: brightness(1.15);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-indigo-500 selection:text-white">
+
+  <!-- トップヘッダー -->
+  <header class="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
+    <div class="max-w-[1600px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <!-- ロゴ・タイトル -->
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 via-purple-500 to-cyan-400 flex items-center justify-center shadow-lg shadow-indigo-500/20">
+          <svg class="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M11 3.055A9.001 9.001 0 1020.945 13H11V3.055z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M20.488 9H15V3.512A9.025 9.025 0 0120.488 9z" />
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">DiskScope</h1>
+            <span id="datasetBadge" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+              サンプルデータ表示中
+            </span>
+          </div>
+          <p class="text-xs text-slate-400 hidden sm:block">フォルダ使用容量・拡張子割合・アプリケーション自動識別</p>
+        </div>
+      </div>
+
+      <!-- アクションボタン群 -->
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- ローカルフォルダ選択 -->
+        <button id="scanFolderBtn" class="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 text-white text-xs sm:text-sm font-medium shadow-md shadow-indigo-600/25 transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
+          </svg>
+          <span>PCのフォルダをスキャン</span>
+        </button>
+        <input type="file" id="fallbackFolderInput" webkitdirectory directory multiple class="hidden" />
+
+        <!-- サンプルデータリセット -->
+        <button id="loadSampleBtn" class="px-3 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-medium border border-slate-700/70 transition cursor-pointer">
+          サンプルに戻す
+        </button>
+
+        <!-- Rust CLI 連携モーダルボタン -->
+        <button id="openRustModalBtn" class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 text-xs sm:text-sm font-medium border border-amber-500/30 transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
+          </svg>
+          <span>Rust JSON連携</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- スキャン中ローディングオーバーレイ -->
+  <div id="loadingOverlay" class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm hidden items-center justify-center">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl p-6 max-w-sm w-full mx-4 text-center shadow-2xl">
+      <div class="w-12 h-12 rounded-full border-4 border-indigo-500/30 border-t-indigo-500 animate-spin mx-auto mb-4"></div>
+      <h3 class="text-base font-semibold text-white mb-1">フォルダ構造をスキャン中...</h3>
+      <p id="loadingStatus" class="text-xs text-slate-400 font-mono truncate">ファイルを解析しています</p>
+    </div>
+  </div>
+
+  <!-- メインコンテンツ -->
+  <main class="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-5 flex flex-col gap-5">
+
+    <!-- パンくずリスト & サマリーバー -->
+    <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-3.5 sm:px-5 flex flex-wrap items-center justify-between gap-4">
+      <!-- パンくずナビゲーション -->
+      <div class="flex items-center gap-1.5 flex-wrap text-sm">
+        <span class="text-slate-400 text-xs mr-1">表示パス:</span>
+        <nav id="breadcrumbNav" class="flex items-center flex-wrap gap-1"></nav>
+      </div>
+
+      <!-- KPI サマリー指標 -->
+      <div class="flex items-center gap-4 sm:gap-6 text-xs sm:text-sm">
+        <div>
+          <span class="text-slate-400 mr-1.5">選択範囲の容量:</span>
+          <span id="statTotalSize" class="font-mono font-bold text-white text-base">0 B</span>
+        </div>
+        <div class="h-4 w-px bg-slate-800"></div>
+        <div>
+          <span class="text-slate-400 mr-1.5">ファイル数:</span>
+          <span id="statFileCount" class="font-mono font-semibold text-slate-200">0</span>
+        </div>
+        <div class="h-4 w-px bg-slate-800 hidden sm:block"></div>
+        <div class="hidden sm:block">
+          <span class="text-slate-400 mr-1.5">識別アプリ数:</span>
+          <span id="statAppCount" class="font-mono font-semibold text-emerald-400">0</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- フィルタ解除バナー（拡張子選択時のみ表示） -->
+    <div id="activeFilterBanner" class="hidden bg-indigo-950/60 border border-indigo-500/40 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2 text-xs sm:text-sm text-indigo-200">
+        <span class="inline-block w-2.5 h-2.5 rounded-full bg-indigo-400 animate-pulse"></span>
+        <span>拡張子フィルタ適用中: <strong id="filterExtName" class="font-mono text-white"></strong> を含むフォルダをハイライト表示しています</span>
+      </div>
+      <button id="clearExtFilterBtn" class="text-xs px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-500/40 transition cursor-pointer">
+        フィルタ解除
+      </button>
+    </div>
+
+    <!-- 3カラム メインダッシュボードグリッド -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+      <!-- 左カラム (5/12): インタラクティブ・グラフィックチャート (サンバースト / ツリーマップ切替) -->
+      <section class="lg:col-span-5 bg-slate-900/80 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col gap-4 shadow-xl">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+              <span>階層ストレージマップ</span>
+            </h2>
+            <p class="text-xs text-slate-400">クリックでフォルダ内部へズームイン / 中央クリックで戻る</p>
+          </div>
+
+          <!-- チャート種別切替タブ -->
+          <div class="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
+            <button id="modeSunburstBtn" class="px-2.5 py-1.5 rounded-lg font-medium bg-indigo-600 text-white transition cursor-pointer">
+              サンバースト
+            </button>
+            <button id="modeTreemapBtn" class="px-2.5 py-1.5 rounded-lg font-medium text-slate-400 hover:text-white transition cursor-pointer">
+              ツリーマップ
+            </button>
+          </div>
+        </div>
+
+        <!-- グラフィック描画エリア -->
+        <div id="chartContainer" class="relative w-full aspect-square max-h-[460px] mx-auto flex items-center justify-center select-none">
+          <!-- SVGがここに動的生成されます -->
+        </div>
+
+        <!-- カテゴリ凡例 -->
+        <div class="pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-[11px] text-slate-400">
+          <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-indigo-500"></span>プログラム / コード</div>
+          <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-500"></span>ビルド / 依存関係</div>
+          <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-pink-500"></span>メディア / 3Dアセット</div>
+          <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-amber-500"></span>アーカイブ / 圧縮</div>
+          <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-cyan-500"></span>ドキュメント / その他</div>
+        </div>
+      </section>
+
+      <!-- 中央カラム (4/12): フォルダ一覧 & アプリ識別カード -->
+      <section class="lg:col-span-4 bg-slate-900/80 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col gap-3.5 shadow-xl">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-sm sm:text-base font-bold text-white">フォルダ容量 ＆ アプリ識別</h2>
+            <p class="text-xs text-slate-400">構成ファイルからプロジェクト・アプリ種別を自動判定</p>
+          </div>
+          <span id="childCountBadge" class="text-xs font-mono px-2 py-0.5 rounded-md bg-slate-800 text-slate-300">0 項目</span>
+        </div>
+
+        <!-- フォルダ・ファイルリスト -->
+        <div id="folderListContainer" class="flex flex-col gap-2 max-h-[510px] overflow-y-auto pr-1">
+          <!-- JSで動的生成 -->
+        </div>
+      </section>
+
+      <!-- 右カラム (3/12): 拡張子割合 ＆ 多く含まれるフォルダ -->
+      <section class="lg:col-span-3 bg-slate-900/80 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col gap-3.5 shadow-xl">
+        <div>
+          <h2 class="text-sm sm:text-base font-bold text-white">拡張子別 割合と含有フォルダ</h2>
+          <p class="text-xs text-slate-400">クリックで該当フォルダを絞り込み強調</p>
+        </div>
+
+        <!-- 拡張子ランキングリスト -->
+        <div id="extensionListContainer" class="flex flex-col gap-2.5 max-h-[510px] overflow-y-auto pr-1">
+          <!-- JSで動的生成 -->
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <!-- ホバーツールチップ -->
+  <div id="tooltip" class="fixed z-50 pointer-events-none hidden bg-slate-950/95 border border-slate-700 rounded-xl px-3.5 py-2.5 shadow-2xl text-xs max-w-xs backdrop-blur-md">
+    <div id="tooltipTitle" class="font-bold text-white text-sm mb-0.5 break-all"></div>
+    <div id="tooltipApp" class="mb-1 hidden"></div>
+    <div class="flex items-center justify-between gap-4 text-slate-300 font-mono">
+      <span id="tooltipSize"></span>
+      <span id="tooltipPercent" class="text-indigo-400 font-semibold"></span>
+    </div>
+    <div id="tooltipPath" class="text-[11px] text-slate-400 mt-1 truncate"></div>
+  </div>
+
+  <!-- Rust JSON 連携モーダル -->
+  <div id="rustModal" class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm hidden items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono text-xs font-semibold">Rust CLI 連携</span>
+          <h3 class="text-base font-bold text-white">高速スキャン結果 (JSON) の読み込み</h3>
+        </div>
+        <button id="closeRustModalBtn" class="text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">
+        ブラウザからの直接フォルダ選択でも動作しますが、数百万ファイルある巨大ドライブを高速解析したい場合は、以下のRustコードでJSONを出力し、ここに貼り付けるかファイルを読み込んでください。
+      </p>
+
+      <!-- JSON読み込みエリア -->
+      <div class="flex flex-col gap-2">
+        <div class="flex items-center justify-between">
+          <label class="text-xs font-semibold text-slate-300">JSONデータを貼り付け、またはファイル選択:</label>
+          <label class="text-xs px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 cursor-pointer transition">
+            JSONファイルを選択
+            <input type="file" id="jsonFileInput" accept=".json" class="hidden" />
+          </label>
+        </div>
+        <textarea id="jsonPasteArea" rows="4" placeholder='{"name": "Projects", "is_dir": true, "size": 1024, "children": [...]}' class="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs font-mono text-slate-200 focus:outline-none focus:border-indigo-500"></textarea>
+        <button id="importJsonBtn" class="self-end px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition cursor-pointer">
+          JSONをグラフィック表示する
+        </button>
+      </div>
+
+      <!-- Rust用 JSONエクスポータースニペット -->
+      <div class="flex flex-col gap-1.5 pt-2 border-t border-slate-800">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold text-amber-300">JSON出力用 Rust コード例 (serde_json)</span>
+          <button id="copyRustCodeBtn" class="text-xs px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer">
+            コードをコピー
+          </button>
+        </div>
+        <pre id="rustSnippetCode" class="bg-slate-950 border border-slate-800 rounded-xl p-3 text-[11px] font-mono text-slate-300 overflow-x-auto leading-relaxed">// Cargo.toml に serde = { version = "1", features = ["derive"] }, serde_json = "1" を追加
+#[derive(serde::Serialize)]
+struct Node {
+    name: String,
+    is_dir: bool,
+    size: u64,
+    children: Vec&lt;Node&gt;,
+}
+// build_tree(&amp;path) の結果を serde_json::to_string(&amp;root_node) で出力するとそのまま読み込めます</pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- メッセージ通知トースト -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden items-center gap-2 bg-slate-800 border border-slate-700 text-white text-xs sm:text-sm px-4 py-3 rounded-xl shadow-2xl">
+    <span id="toastMessage"></span>
+  </div>
+
+  <script>
+    // ==========================================
+    // 1. アプリ識別ルール ＆ カテゴリカラー定義
+    // ==========================================
+    const APP_BADGE_STYLES = {
+      'Unity Project':      { bg: 'bg-purple-500/20', text: 'text-purple-300', border: 'border-purple-500/40', icon: '🎮' },
+      'Unreal Engine':      { bg: 'bg-fuchsia-500/20', text: 'text-fuchsia-300', border: 'border-fuchsia-500/40', icon: '🕹️' },
+      'Node.js / Web App':  { bg: 'bg-emerald-500/20', text: 'text-emerald-300', border: 'border-emerald-500/40', icon: '🟢' },
+      'Rust Project':       { bg: 'bg-orange-500/20', text: 'text-orange-300', border: 'border-orange-500/40', icon: '🦀' },
+      'Python Project':     { bg: 'bg-sky-500/20', text: 'text-sky-300', border: 'border-sky-500/40', icon: '🐍' },
+      'Java / Kotlin App':  { bg: 'bg-red-500/20', text: 'text-red-300', border: 'border-red-500/40', icon: '☕' },
+      'Docker Project':     { bg: 'bg-blue-500/20', text: 'text-blue-300', border: 'border-blue-500/40', icon: '🐳' },
+      'macOS Application':  { bg: 'bg-slate-500/25', text: 'text-slate-200', border: 'border-slate-400/40', icon: '🍎' },
+      'Windows App':        { bg: 'bg-cyan-500/20', text: 'text-cyan-300', border: 'border-cyan-500/40', icon: '🪟' },
+      'Git Repository':     { bg: 'bg-rose-500/20', text: 'text-rose-300', border: 'border-rose-500/40', icon: '🔀' },
+    };
+
+    // 拡張子とフォルダのカラーパレット
+    const EXT_CATEGORIES = {
+      code:    { color: '#6366f1', exts: ['.rs', '.ts', '.tsx', '.js', '.jsx', '.py', '.cs', '.cpp', '.c', '.h', '.java', '.kt', '.go', '.html', '.css', '.json', '.toml', '.yaml', '.yml'] },
+      build:   { color: '#10b981', exts: ['.rlib', '.rmeta', '.d', '.o', '.obj', '.dll', '.so', '.dylib', '.class', '.jar', '.wasm', '.map', '.lock'] },
+      media:   { color: '#ec4899', exts: ['.asset', '.prefab', '.unity', '.fbx', '.obj', '.blend', '.png', '.jpg', '.jpeg', '.webp', '.svg', '.mp4', '.mov', '.mp3', '.wav', '.psd'] },
+      archive: { color: '#f59e0b', exts: ['.zip', '.tar', '.gz', '.7z', '.rar', '.iso', '.dmg', '.pkg', '.exe', '.msi', '.pak'] },
+      other:   { color: '#06b6d4', exts: [] }
+    };
+
+    const FOLDER_PALETTE = [
+      '#6366f1', '#8b5cf6', '#ec4899', '#f43f5e',
+      '#f59e0b', '#10b981', '#06b6d4', '#3b82f6',
+      '#a855f7', '#14b8a6'
+    ];
+
+    function getExtColor(ext) {
+      const lower = ext.toLowerCase();
+      for (const cat of Object.values(EXT_CATEGORIES)) {
+        if (cat.exts.includes(lower)) return cat.color;
+      }
+      return EXT_CATEGORIES.other.color;
+    }
+
+    // ==========================================
+    // 2. アプリケーション状態管理
+    // ==========================================
+    let rootTree = null;         // ルートTreeNode
+    let currentPathStack = [];   // ズームイン中のノードパス配列 [root, child, ...]
+    let chartMode = 'sunburst';  // 'sunburst' | 'treemap'
+    let selectedExtFilter = null; // フィルタ中の拡張子 (例: '.asset')
+
+    // ==========================================
+    // 3. サンプルデータ生成 (起動時に即座に可視化)
+    // ==========================================
+    function createSampleDataset() {
+      const raw = {
+        name: 'Projects',
+        is_dir: true,
+        children: [
+          {
+            name: 'CyberArena3D',
+            is_dir: true,
+            children: [
+              {
+                name: 'Assets',
+                is_dir: true,
+                children: [
+                  { name: 'Environment_Textures.asset', is_dir: false, size: 2450000000 },
+                  { name: 'Character_Models.fbx', is_dir: false, size: 1120000000 },
+                  { name: 'MainScene.unity', is_dir: false, size: 420000000 },
+                  { name: 'PlayerController.cs', is_dir: false, size: 48000 }
+                ]
+              },
+              {
+                name: 'Library',
+                is_dir: true,
+                children: [
+                  { name: 'ShaderCache.asset', is_dir: false, size: 3180000000 },
+                  { name: 'ArtifactDB.bin', is_dir: false, size: 950000000 }
+                ]
+              },
+              {
+                name: 'ProjectSettings',
+                is_dir: true,
+                children: [
+                  { name: 'ProjectVersion.txt', is_dir: false, size: 2048 },
+                  { name: 'TagManager.asset', is_dir: false, size: 15400 }
+                ]
+              }
+            ]
+          },
+          {
+            name: 'next-analytics-dashboard',
+            is_dir: true,
+            children: [
+              {
+                name: 'node_modules',
+                is_dir: true,
+                children: [
+                  { name: 'bundle-chunks.js', is_dir: false, size: 1850000000 },
+                  { name: 'source-maps.js.map', is_dir: false, size: 840000000 },
+                  { name: 'native-swc.wasm', is_dir: false, size: 320000000 }
+                ]
+              },
+              {
+                name: 'src',
+                is_dir: true,
+                children: [
+                  { name: 'Dashboard.tsx', is_dir: false, size: 145000 },
+                  { name: 'ChartEngine.ts', is_dir: false, size: 98000 }
+                ]
+              },
+              { name: 'package.json', is_dir: false, size: 4200 },
+              { name: 'Dockerfile', is_dir: false, size: 1800 }
+            ]
+          },
+          {
+            name: 'rust-disk-analyzer',
+            is_dir: true,
+            children: [
+              {
+                name: 'target',
+                is_dir: true,
+                children: [
+                  { name: 'libstd_deps.rlib', is_dir: false, size: 1420000000 },
+                  { name: 'incremental_cache.o', is_dir: false, size: 680000000 }
+                ]
+              },
+              {
+                name: 'src',
+                is_dir: true,
+                children: [
+                  { name: 'main.rs', is_dir: false, size: 18500 },
+                  { name: 'scanner.rs', is_dir: false, size: 12400 }
+                ]
+              },
+              { name: 'Cargo.toml', is_dir: false, size: 1250 }
+            ]
+          },
+          {
+            name: 'ml-vision-pipeline',
+            is_dir: true,
+            children: [
+              {
+                name: 'datasets',
+                is_dir: true,
+                children: [
+                  { name: 'training_clips.mp4', is_dir: false, size: 1640000000 },
+                  { name: 'labels.json', is_dir: false, size: 85000000 }
+                ]
+              },
+              { name: 'pyproject.toml', is_dir: false, size: 2100 },
+              { name: 'train.py', is_dir: false, size: 34000 }
+            ]
+          },
+          { name: 'Release_Backup_2026.zip', is_dir: false, size: 1350000000 }
+        ]
+      };
+      return enrichTree(raw, '');
+    }
+
+    // ==========================================
+    // 4. ツリーデータの正規化 ＆ アプリ識別ロジック
+    // ==========================================
+    function enrichTree(node, parentPath) {
+      const currentPath = parentPath ? `${parentPath}/${node.name}` : node.name;
+      const enriched = {
+        name: node.name,
+        path: currentPath,
+        is_dir: Boolean(node.is_dir),
+        size: node.size || 0,
+        fileCount: 0,
+        appType: null,
+        extMap: {}, // { '.rs': { size: 123, folders: { 'src': 123 } } }
+        children: []
+      };
+
+      if (!enriched.is_dir) {
+        enriched.fileCount = 1;
+        const ext = extractExtension(enriched.name);
+        const folderLabel = parentPath || '(ルート直下)';
+        enriched.extMap[ext] = {
+          size: enriched.size,
+          folders: { [folderLabel]: enriched.size }
+        };
+        return enriched;
+      }
+
+      // ディレクトリの場合: 子要素を再帰処理
+      const markers = new Set();
+      let totalSize = 0;
+      let totalFiles = 0;
+
+      if (Array.isArray(node.children)) {
+        for (const child of node.children) {
+          markers.add(child.name);
+          const cNode = enrichTree(child, currentPath);
+          totalSize += cNode.size;
+          totalFiles += cNode.fileCount;
+          enriched.children.push(cNode);
+
+          // 拡張子マップをマージ
+          for (const [ext, stat] of Object.entries(cNode.extMap)) {
+            if (!enriched.extMap[ext]) {
+              enriched.extMap[ext] = { size: 0, folders: {} };
+            }
+            enriched.extMap[ext].size += stat.size;
+            for (const [fPath, fSize] of Object.entries(stat.folders)) {
+              enriched.extMap[ext].folders[fPath] = (enriched.extMap[ext].folders[fPath] || 0) + fSize;
+            }
+          }
+        }
+      }
+
+      enriched.size = totalSize;
+      enriched.fileCount = totalFiles;
+      enriched.appType = detectApplication(enriched.name, markers);
+      // サイズ降順ソート
+      enriched.children.sort((a, b) => b.size - a.size);
+      return enriched;
+    }
+
+    function extractExtension(filename) {
+      const idx = filename.lastIndexOf('.');
+      if (idx <= 0 || idx === filename.length - 1) return '(拡張子なし)';
+      return filename.slice(idx).toLowerCase();
+    }
+
+    function detectApplication(dirName, markers) {
+      if (dirName.toLowerCase().endsWith('.app')) return 'macOS Application';
+      if (markers.has('Assets') && markers.has('ProjectSettings')) return 'Unity Project';
+      for (const m of markers) {
+        if (m.endsWith('.uproject')) return 'Unreal Engine';
+      }
+      if (markers.has('Cargo.toml')) return 'Rust Project';
+      if (markers.has('package.json')) return 'Node.js / Web App';
+      if (markers.has('pyproject.toml') || markers.has('requirements.txt')) return 'Python Project';
+      if (markers.has('pom.xml') || markers.has('build.gradle') || markers.has('build.gradle.kts')) return 'Java / Kotlin App';
+      if (markers.has('docker-compose.yml') || markers.has('Dockerfile')) return 'Docker Project';
+      for (const m of markers) {
+        if (m.toLowerCase().endsWith('.exe')) return 'Windows App';
+      }
+      if (markers.has('.git')) return 'Git Repository';
+      return null;
+    }
+
+    function countAppsInTree(node) {
+      let count = node.appType ? 1 : 0;
+      for (const c of node.children) {
+        count += countAppsInTree(c);
+      }
+      return count;
+    }
+
+    // ==========================================
+    // 5. ブラウザでのローカルフォルダ直接スキャン
+    // ==========================================
+    async function scanLocalDirectory() {
+      // File System Access API が利用可能か確認
+      if ('showDirectoryPicker' in window) {
+        try {
+          const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
+          showLoading(`"${dirHandle.name}" をスキャンしています...`);
+          let scannedCount = 0;
+
+          async function readHandleRecursive(handle) {
+            if (handle.kind === 'file') {
+              const file = await handle.getFile();
+              scannedCount++;
+              if (scannedCount % 250 === 0) {
+                document.getElementById('loadingStatus').textContent = `${scannedCount.toLocaleString()} ファイルを解析中: ${handle.name}`;
+              }
+              return { name: handle.name, is_dir: false, size: file.size };
+            } else {
+              const children = [];
+              for await (const entry of handle.values()) {
+                children.push(await readHandleRecursive(entry));
+              }
+              return { name: handle.name, is_dir: true, children };
+            }
+          }
+
+          const rawTree = await readHandleRecursive(dirHandle);
+          const enriched = enrichTree(rawTree, '');
+          hideLoading();
+          applyNewDataset(enriched, `ローカル: ${dirHandle.name}`);
+          showToast(`"${dirHandle.name}" のスキャンが完了しました（${enriched.fileCount.toLocaleString()} ファイル）`);
+        } catch (err) {
+          hideLoading();
+          if (err.name !== 'AbortError') {
+            // iframe制限等でブロックされた場合はフォールバックのinputを開く
+            document.getElementById('fallbackFolderInput').click();
+          }
+        }
+      } else {
+        document.getElementById('fallbackFolderInput').click();
+      }
+    }
+
+    // フォールバック (<input type="file" webkitdirectory>) の処理
+    function handleFallbackFiles(fileList) {
+      if (!fileList || fileList.length === 0) return;
+      showLoading(`${fileList.length.toLocaleString()} 個のファイル構造を構築中...`);
+
+      setTimeout(() => {
+        const rootName = fileList[0].webkitRelativePath.split('/')[0] || 'SelectedFolder';
+        const rootObj = { name: rootName, is_dir: true, childrenMap: {} };
+
+        for (const file of fileList) {
+          const parts = file.webkitRelativePath.split('/');
+          let curr = rootObj;
+          for (let i = 1; i < parts.length; i++) {
+            const part = parts[i];
+            const isLast = i === parts.length - 1;
+            if (isLast) {
+              curr.childrenMap[part] = { name: part, is_dir: false, size: file.size };
+            } else {
+              if (!curr.childrenMap[part]) {
+                curr.childrenMap[part] = { name: part, is_dir: true, childrenMap: {} };
+              }
+              curr = curr.childrenMap[part];
+            }
+          }
+        }
+
+        function mapToArray(obj) {
+          if (!obj.is_dir) return obj;
+          return {
+            name: obj.name,
+            is_dir: true,
+            children: Object.values(obj.childrenMap).map(mapToArray)
+          };
+        }
+
+        const enriched = enrichTree(mapToArray(rootObj), '');
+        hideLoading();
+        applyNewDataset(enriched, `ローカル: ${rootName}`);
+        showToast(`"${rootName}" の読み込みが完了しました`);
+      }, 50);
+    }
+
+    function applyNewDataset(tree, badgeLabel) {
+      rootTree = tree;
+      currentPathStack = [rootTree];
+      selectedExtFilter = null;
+      const badge = document.getElementById('datasetBadge');
+      badge.textContent = badgeLabel;
+      renderAll();
+    }
+
+    // ==========================================
+    // 6. UI レンダリング統括
+    // ==========================================
+    function getCurrentNode() {
+      return currentPathStack[currentPathStack.length - 1];
+    }
+
+    function renderAll() {
+      const currentNode = getCurrentNode();
+      renderBreadcrumbs();
+      renderStats(currentNode);
+      renderFilterBanner();
+      renderChart(currentNode);
+      renderFolderList(currentNode);
+      renderExtensionList(currentNode);
+    }
+
+    function renderBreadcrumbs() {
+      const nav = document.getElementById('breadcrumbNav');
+      nav.innerHTML = '';
+
+      currentPathStack.forEach((node, idx) => {
+        const isLast = idx === currentPathStack.length - 1;
+        const btn = document.createElement('button');
+        btn.className = isLast
+          ? 'px-2.5 py-1 rounded-lg bg-indigo-600/25 text-indigo-200 font-semibold border border-indigo-500/40'
+          : 'px-2 py-1 rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white transition cursor-pointer';
+        btn.textContent = node.name + (node.is_dir ? '/' : '');
+        if (!isLast) {
+          btn.onclick = () => {
+            currentPathStack = currentPathStack.slice(0, idx + 1);
+            renderAll();
+          };
+        }
+        nav.appendChild(btn);
+
+        if (!isLast) {
+          const sep = document.createElement('span');
+          sep.className = 'text-slate-600 select-none';
+          sep.textContent = '›';
+          nav.appendChild(sep);
+        }
+      });
+    }
+
+    function renderStats(node) {
+      document.getElementById('statTotalSize').textContent = formatSize(node.size);
+      document.getElementById('statFileCount').textContent = node.fileCount.toLocaleString();
+      document.getElementById('statAppCount').textContent = countAppsInTree(node).toLocaleString();
+    }
+
+    function renderFilterBanner() {
+      const banner = document.getElementById('activeFilterBanner');
+      if (selectedExtFilter) {
+        banner.classList.remove('hidden');
+        document.getElementById('filterExtName').textContent = selectedExtFilter;
+      } else {
+        banner.classList.add('hidden');
+      }
+    }
+
+    // ==========================================
+    // 7. グラフィックチャート描画 (サンバースト & ツリーマップ)
+    // ==========================================
+    function renderChart(node) {
+      const container = document.getElementById('chartContainer');
+      container.innerHTML = '';
+
+      if (!node || node.size === 0) {
+        container.innerHTML = '<div class="text-slate-500 text-sm">このフォルダは空です</div>';
+        return;
+      }
+
+      if (chartMode === 'sunburst') {
+        renderSunburstSVG(container, node);
+      } else {
+        renderTreemapSVG(container, node);
+      }
+    }
+
+    // --- 7A. インタラクティブ・サンバーストチャート (放射状多階層グラフ) ---
+    function renderSunburstSVG(container, rootNode) {
+      const size = 440;
+      const cx = size / 2;
+      const cy = size / 2;
+      const centerRadius = 56;
+      const maxDepth = 3;
+      const ringWidth = (size / 2 - centerRadius - 12) / maxDepth;
+
+      const svgNS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(svgNS, 'svg');
+      svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
+      svg.setAttribute('class', 'w-full h-full overflow-visible');
+
+      function drawArcs(node, startAngle, endAngle, depth, colorHint, pathNodes) {
+        if (depth > maxDepth || !node.children || node.children.length === 0) return;
+
+        const innerR = centerRadius + (depth - 1) * ringWidth;
+        const outerR = innerR + ringWidth - 2.5;
+        let currentAngle = startAngle;
+
+        node.children.forEach((child, idx) => {
+          const sliceAngle = ((endAngle - startAngle) * child.size) / node.size;
+          if (sliceAngle < 0.012) {
+            currentAngle += sliceAngle;
+            return; // 極小スライスは描画スキップして軽量化
+          }
+
+          const baseColor = depth === 1
+            ? (child.is_dir ? FOLDER_PALETTE[idx % FOLDER_PALETTE.length] : getExtColor(extractExtension(child.name)))
+            : colorHint;
+
+          const nextPath = [...pathNodes, child];
+          const isDimmed = selectedExtFilter && !child.extMap[selectedExtFilter];
+
+          const pathEl = document.createElementNS(svgNS, 'path');
+          pathEl.setAttribute('d', describeArcRing(cx, cy, innerR, outerR, currentAngle, currentAngle + sliceAngle - 0.006));
+          pathEl.setAttribute('fill', baseColor);
+          pathEl.setAttribute('fill-opacity', depth === 1 ? '0.92' : depth === 2 ? '0.72' : '0.52');
+          pathEl.setAttribute('stroke', '#090d16');
+          pathEl.setAttribute('stroke-width', '1.2');
+          pathEl.setAttribute('class', 'sunburst-slice');
+          if (isDimmed) {
+            pathEl.style.opacity = '0.18';
+          }
+
+          // ホバーイベント
+          pathEl.addEventListener('mousemove', (e) => showTooltip(e, child, rootNode.size));
+          pathEl.addEventListener('mouseleave', hideTooltip);
+
+          // クリックでズームイン
+          if (child.is_dir) {
+            pathEl.addEventListener('click', () => {
+              hideTooltip();
+              currentPathStack = [...currentPathStack, ...nextPath];
+              renderAll();
+            });
+          }
+
+          svg.appendChild(pathEl);
+
+          // 再帰的に外周リングを描画
+          if (child.is_dir) {
+            drawArcs(child, currentAngle, currentAngle + sliceAngle, depth + 1, baseColor, nextPath);
+          }
+
+          currentAngle += sliceAngle;
+        });
+      }
+
+      drawArcs(rootNode, 0, Math.PI * 2, 1, '#6366f1', []);
+
+      // 中央の戻るボタン円
+      const centerGroup = document.createElementNS(svgNS, 'g');
+      centerGroup.setAttribute('class', currentPathStack.length > 1 ? 'cursor-pointer group' : '');
+
+      const centerCircle = document.createElementNS(svgNS, 'circle');
+      centerCircle.setAttribute('cx', cx);
+      centerCircle.setAttribute('cy', cy);
+      centerCircle.setAttribute('r', centerRadius - 3);
+      centerCircle.setAttribute('fill', '#0f172a');
+      centerCircle.setAttribute('stroke', currentPathStack.length > 1 ? '#6366f1' : '#1e293b');
+      centerCircle.setAttribute('stroke-width', '2');
+      centerGroup.appendChild(centerCircle);
+
+      const sizeText = document.createElementNS(svgNS, 'text');
+      sizeText.setAttribute('x', cx);
+      sizeText.setAttribute('y', currentPathStack.length > 1 ? cy - 4 : cy + 4);
+      sizeText.setAttribute('text-anchor', 'middle');
+      sizeText.setAttribute('fill', '#ffffff');
+      sizeText.setAttribute('font-size', '12');
+      sizeText.setAttribute('font-weight', '700');
+      sizeText.setAttribute('font-family', 'JetBrains Mono, monospace');
+      sizeText.textContent = formatSize(rootNode.size);
+      centerGroup.appendChild(sizeText);
+
+      if (currentPathStack.length > 1) {
+        const backText = document.createElementNS(svgNS, 'text');
+        backText.setAttribute('x', cx);
+        backText.setAttribute('y', cy + 14);
+        backText.setAttribute('text-anchor', 'middle');
+        backText.setAttribute('fill', '#818cf8');
+        backText.setAttribute('font-size', '10');
+        backText.setAttribute('font-weight', '600');
+        backText.textContent = '↩ 上へ戻る';
+        centerGroup.appendChild(backText);
+
+        centerGroup.addEventListener('click', () => {
+          currentPathStack.pop();
+          renderAll();
+        });
+      }
+
+      svg.appendChild(centerGroup);
+      container.appendChild(svg);
+    }
+
+    function polarToCartesian(cx, cy, r, angleInRadians) {
+      const adjusted = angleInRadians - Math.PI / 2;
+      return {
+        x: cx + r * Math.cos(adjusted),
+        y: cy + r * Math.sin(adjusted)
+      };
+    }
+
+    function describeArcRing(cx, cy, innerR, outerR, startAngle, endAngle) {
+      if (endAngle - startAngle >= Math.PI * 1.999) {
+        endAngle = startAngle + Math.PI * 1.999;
+      }
+      const startOuter = polarToCartesian(cx, cy, outerR, endAngle);
+      const endOuter = polarToCartesian(cx, cy, outerR, startAngle);
+      const startInner = polarToCartesian(cx, cy, innerR, endAngle);
+      const endInner = polarToCartesian(cx, cy, innerR, startAngle);
+      const largeArcFlag = endAngle - startAngle <= Math.PI ? '0' : '1';
+
+      return [
+        'M', startOuter.x, startOuter.y,
+        'A', outerR, outerR, 0, largeArcFlag, 0, endOuter.x, endOuter.y,
+        'L', endInner.x, endInner.y,
+        'A', innerR, innerR, 0, largeArcFlag, 1, startInner.x, startInner.y,
+        'Z'
+      ].join(' ');
+    }
+
+    // --- 7B. インタラクティブ・ツリーマップ (WinDirStat風の面積比例矩形) ---
+    function renderTreemapSVG(container, rootNode) {
+      const width = 440;
+      const height = 440;
+      const svgNS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(svgNS, 'svg');
+      svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+      svg.setAttribute('class', 'w-full h-full rounded-xl overflow-hidden');
+
+      const items = rootNode.children.filter(c => c.size > 0);
+      if (items.length === 0) return;
+
+      // シンプルなスライス＆ダイス再帰分割アルゴリズム
+      function layoutRects(nodes, x, y, w, h, vertical) {
+        if (nodes.length === 0 || w <= 1 || h <= 1) return;
+        if (nodes.length === 1) {
+          drawTreemapNode(nodes[0], x, y, w, h);
+          return;
+        }
+
+        const total = nodes.reduce((acc, n) => acc + n.size, 0);
+        let halfSum = 0;
+        let splitIdx = 1;
+        for (let i = 0; i < nodes.length - 1; i++) {
+          halfSum += nodes[i].size;
+          splitIdx = i + 1;
+          if (halfSum >= total / 2) break;
+        }
+
+        const leftNodes = nodes.slice(0, splitIdx);
+        const rightNodes = nodes.slice(splitIdx);
+        const ratio = halfSum / total;
+
+        if (vertical) {
+          const w1 = w * ratio;
+          layoutRects(leftNodes, x, y, w1, h, !vertical);
+          layoutRects(rightNodes, x + w1, y, w - w1, h, !vertical);
+        } else {
+          const h1 = h * ratio;
+          layoutRects(leftNodes, x, y, w, h1, !vertical);
+          layoutRects(rightNodes, x, y + h1, w, h - h1, !vertical);
+        }
+      }
+
+      function drawTreemapNode(item, x, y, w, h) {
+        const idx = items.indexOf(item);
+        const fill = item.is_dir
+          ? FOLDER_PALETTE[idx % FOLDER_PALETTE.length]
+          : getExtColor(extractExtension(item.name));
+        const isDimmed = selectedExtFilter && !item.extMap[selectedExtFilter];
+
+        const g = document.createElementNS(svgNS, 'g');
+        const rect = document.createElementNS(svgNS, 'rect');
+        rect.setAttribute('x', x + 1.5);
+        rect.setAttribute('y', y + 1.5);
+        rect.setAttribute('width', Math.max(0, w - 3));
+        rect.setAttribute('height', Math.max(0, h - 3));
+        rect.setAttribute('rx', '6');
+        rect.setAttribute('fill', fill);
+        rect.setAttribute('fill-opacity', '0.85');
+        rect.setAttribute('stroke', '#090d16');
+        rect.setAttribute('stroke-width', '1.5');
+        rect.setAttribute('class', 'treemap-rect');
+        if (isDimmed) rect.style.opacity = '0.18';
+
+        rect.addEventListener('mousemove', (e) => showTooltip(e, item, rootNode.size));
+        rect.addEventListener('mouseleave', hideTooltip);
+        if (item.is_dir) {
+          rect.addEventListener('click', () => {
+            hideTooltip();
+            currentPathStack.push(item);
+            renderAll();
+          });
+        }
+        g.appendChild(rect);
+
+        // 十分な面積がある場合はラベルを描画
+        if (w > 54 && h > 32) {
+          const label = document.createElementNS(svgNS, 'text');
+          label.setAttribute('x', x + 8);
+          label.setAttribute('y', y + 18);
+          label.setAttribute('fill', '#ffffff');
+          label.setAttribute('font-size', '11');
+          label.setAttribute('font-weight', '600');
+          label.setAttribute('pointer-events', 'none');
+          const maxChars = Math.floor((w - 14) / 6.5);
+          label.textContent = item.name.length > maxChars ? item.name.slice(0, maxChars - 1) + '…' : item.name;
+          g.appendChild(label);
+
+          if (h > 46) {
+            const sub = document.createElementNS(svgNS, 'text');
+            sub.setAttribute('x', x + 8);
+            sub.setAttribute('y', y + 33);
+            sub.setAttribute('fill', 'rgba(255,255,255,0.8)');
+            sub.setAttribute('font-size', '10');
+            sub.setAttribute('font-family', 'JetBrains Mono, monospace');
+            sub.setAttribute('pointer-events', 'none');
+            sub.textContent = formatSize(item.size);
+            g.appendChild(sub);
+          }
+        }
+
+        svg.appendChild(g);
+      }
+
+      layoutRects(items, 0, 0, width, height, true);
+      container.appendChild(svg);
+    }
+
+    // ==========================================
+    // 8. 中央カラム: フォルダ容量 ＆ アプリ識別リスト
+    // ==========================================
+    function renderFolderList(node) {
+      const container = document.getElementById('folderListContainer');
+      const countBadge = document.getElementById('childCountBadge');
+      container.innerHTML = '';
+
+      const children = node.children || [];
+      countBadge.textContent = `${children.length} 項目`;
+
+      if (children.length === 0) {
+        container.innerHTML = '<div class="text-xs text-slate-500 py-8 text-center">サブ項目がありません</div>';
+        return;
+      }
+
+      children.forEach((child, idx) => {
+        const ratio = node.size > 0 ? (child.size / node.size) * 100 : 0;
+        const barColor = child.is_dir
+          ? FOLDER_PALETTE[idx % FOLDER_PALETTE.length]
+          : getExtColor(extractExtension(child.name));
+
+        // 拡張子フィルタ適用時の判定
+        const matchedExtSize = selectedExtFilter && child.extMap[selectedExtFilter]
+          ? child.extMap[selectedExtFilter].size
+          : 0;
+        const isDimmed = selectedExtFilter && matchedExtSize === 0;
+
+        const card = document.createElement('div');
+        card.className = `group rounded-xl p-3 border transition ${
+          child.is_dir
+            ? 'bg-slate-950/70 hover:bg-slate-800/80 border-slate-800/90 hover:border-slate-700 cursor-pointer'
+            : 'bg-slate-950/40 border-slate-800/50'
+        } ${isDimmed ? 'opacity-25' : ''}`;
+
+        if (child.is_dir) {
+          card.onclick = () => {
+            currentPathStack.push(child);
+            renderAll();
+          };
+        }
+
+        // アプリ識別バッジHTML
+        let appBadgeHTML = '';
+        if (child.appType) {
+          const st = APP_BADGE_STYLES[child.appType] || { bg: 'bg-indigo-500/20', text: 'text-indigo-300', border: 'border-indigo-500/40', icon: '📦' };
+          appBadgeHTML = `
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border ${st.bg} ${st.text} ${st.border}">
+              <span>${st.icon}</span>
+              <span>${child.appType}</span>
+            </span>
+          `;
+        }
+
+        // フォルダ/ファイルアイコン
+        const iconHTML = child.is_dir
+          ? `<svg class="w-4 h-4 shrink-0" style="color:${barColor}" fill="currentColor" viewBox="0 0 20 20"><path d="M2 6a2 2 0 012-2h5l2 2h5a2 2 0 012 2v6a2 2 0 01-2 2H4a2 2 0 01-2-2V6z"/></svg>`
+          : `<svg class="w-4 h-4 shrink-0 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>`;
+
+        card.innerHTML = `
+          <div class="flex items-start justify-between gap-2 mb-1.5">
+            <div class="flex items-center gap-2 min-w-0">
+              ${iconHTML}
+              <span class="text-xs sm:text-sm font-semibold text-slate-100 truncate group-hover:text-white">
+                ${escapeHTML(child.name)}${child.is_dir ? '/' : ''}
+              </span>
+            </div>
+            <div class="text-right shrink-0 font-mono">
+              <div class="text-xs sm:text-sm font-bold text-white">${formatSize(child.size)}</div>
+              <div class="text-[10px] text-slate-400">${ratio.toFixed(1)}%</div>
+            </div>
+          </div>
+
+          <!-- 容量プログレスバー -->
+          <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden mb-1.5">
+            <div class="h-full rounded-full transition-all duration-300" style="width: ${Math.max(ratio, 1.5)}%; background-color: ${barColor};"></div>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div>${appBadgeHTML}</div>
+            ${
+              selectedExtFilter && matchedExtSize > 0
+                ? `<span class="text-[11px] font-mono text-indigo-300 bg-indigo-500/15 px-1.5 py-0.5 rounded">${selectedExtFilter}: ${formatSize(matchedExtSize)}</span>`
+                : child.is_dir
+                ? `<span class="text-[11px] text-slate-500 group-hover:text-indigo-400 transition">開く →</span>`
+                : ''
+            }
+          </div>
+        `;
+
+        container.appendChild(card);
+      });
+    }
+
+    // ==========================================
+    // 9. 右カラム: 拡張子割合 ＆ 多く含まれるフォルダ表示
+    // ==========================================
+    function renderExtensionList(node) {
+      const container = document.getElementById('extensionListContainer');
+      container.innerHTML = '';
+
+      const entries = Object.entries(node.extMap)
+        .map(([ext, stat]) => ({ ext, size: stat.size, folders: stat.folders }))
+        .sort((a, b) => b.size - a.size);
+
+      if (entries.length === 0) {
+        container.innerHTML = '<div class="text-xs text-slate-500 py-8 text-center">ファイルがありません</div>';
+        return;
+      }
+
+      entries.slice(0, 20).forEach((item) => {
+        const ratio = node.size > 0 ? (item.size / node.size) * 100 : 0;
+        const color = getExtColor(item.ext);
+        const isSelected = selectedExtFilter === item.ext;
+
+        // この拡張子を最も多く含む上位2フォルダを抽出
+        const topFolders = Object.entries(item.folders)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 2)
+          .map(([fPath, fSize]) => {
+            // 現在のパスプレフィックスを省略して見やすく表示
+            const prefix = node.path + '/';
+            const shortPath = fPath.startsWith(prefix) ? fPath.slice(prefix.length) : fPath;
+            const share = item.size > 0 ? Math.round((fSize / item.size) * 100) : 0;
+            return `<div class="flex items-center justify-between gap-1.5 text-[11px] text-slate-300 bg-slate-900/90 px-2 py-1 rounded-md border border-slate-800/80">
+              <span class="truncate font-mono text-slate-300" title="${escapeHTML(shortPath)}">📁 ${escapeHTML(shortPath)}</span>
+              <span class="shrink-0 font-mono text-slate-400">${formatSize(fSize)} (${share}%)</span>
+            </div>`;
+          })
+          .join('');
+
+        const card = document.createElement('div');
+        card.className = `rounded-xl p-3 border transition cursor-pointer ${
+          isSelected
+            ? 'bg-indigo-950/70 border-indigo-500 ring-1 ring-indigo-500/50'
+            : 'bg-slate-950/70 hover:bg-slate-800/70 border-slate-800/90'
+        }`;
+
+        card.onclick = () => {
+          selectedExtFilter = selectedExtFilter === item.ext ? null : item.ext;
+          renderAll();
+        };
+
+        card.innerHTML = `
+          <div class="flex items-center justify-between gap-2 mb-1.5">
+            <div class="flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: ${color}"></span>
+              <span class="font-mono text-xs sm:text-sm font-bold text-white">${escapeHTML(item.ext)}</span>
+            </div>
+            <div class="font-mono text-right">
+              <span class="text-xs font-bold text-slate-100">${formatSize(item.size)}</span>
+              <span class="text-[11px] text-slate-400 ml-1">(${ratio.toFixed(1)}%)</span>
+            </div>
+          </div>
+
+          <!-- 割合バー -->
+          <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden mb-2">
+            <div class="h-full rounded-full" style="width: ${Math.max(ratio, 2)}%; background-color: ${color}"></div>
+          </div>
+
+          <!-- 多く含まれるフォルダ一覧 -->
+          <div class="flex flex-col gap-1">
+            <span class="text-[10px] text-slate-400 font-medium">主な含有フォルダ:</span>
+            ${topFolders}
+          </div>
+        `;
+
+        container.appendChild(card);
+      });
+    }
+
+    // ==========================================
+    // 10. ツールチップ ＆ ユーティリティ
+    // ==========================================
+    function showTooltip(event, item, parentTotalSize) {
+      const tooltip = document.getElementById('tooltip');
+      const percent = parentTotalSize > 0 ? ((item.size / parentTotalSize) * 100).toFixed(1) : '0.0';
+
+      document.getElementById('tooltipTitle').textContent = item.name + (item.is_dir ? '/' : '');
+      document.getElementById('tooltipSize').textContent = formatSize(item.size);
+      document.getElementById('tooltipPercent').textContent = `${percent}%`;
+      document.getElementById('tooltipPath').textContent = item.path;
+
+      const appEl = document.getElementById('tooltipApp');
+      if (item.appType) {
+        appEl.textContent = `識別アプリ: ${item.appType}`;
+        appEl.className = 'text-[11px] text-emerald-300 font-medium mb-1';
+        appEl.classList.remove('hidden');
+      } else {
+        appEl.classList.add('hidden');
+      }
+
+      tooltip.classList.remove('hidden');
+      const x = Math.min(event.clientX + 14, window.innerWidth - 270);
+      const y = Math.min(event.clientY + 14, window.innerHeight - 110);
+      tooltip.style.left = `${x}px`;
+      tooltip.style.top = `${y}px`;
+    }
+
+    function hideTooltip() {
+      document.getElementById('tooltip').classList.add('hidden');
+    }
+
+    function formatSize(bytes) {
+      if (bytes === 0) return '0 B';
+      const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+      let val = bytes;
+      let idx = 0;
+      while (val >= 1024 && idx < units.length - 1) {
+        val /= 1024;
+        idx++;
+      }
+      return idx === 0 ? `${bytes} B` : `${val.toFixed(2)} ${units[idx]}`;
+    }
+
+    function escapeHTML(str) {
+      return str.replace(/[&<>"']/g, (m) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[m]));
+    }
+
+    function showLoading(msg) {
+      document.getElementById('loadingStatus').textContent = msg;
+      const el = document.getElementById('loadingOverlay');
+      el.classList.remove('hidden');
+      el.classList.add('flex');
+    }
+
+    function hideLoading() {
+      const el = document.getElementById('loadingOverlay');
+      el.classList.add('hidden');
+      el.classList.remove('flex');
+    }
+
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      document.getElementById('toastMessage').textContent = msg;
+      toast.classList.remove('hidden');
+      toast.classList.add('flex');
+      setTimeout(() => {
+        toast.classList.add('hidden');
+        toast.classList.remove('flex');
+      }, 3500);
+    }
+
+    // ==========================================
+    // 11. イベントリスナー登録 ＆ 初期化
+    // ==========================================
+    window.addEventListener('DOMContentLoaded', () => {
+      // 初期サンプルデータロード
+      applyNewDataset(createSampleDataset(), 'サンプルデータ表示中');
+
+      // フォルダスキャンボタン
+      document.getElementById('scanFolderBtn').addEventListener('click', scanLocalDirectory);
+      document.getElementById('fallbackFolderInput').addEventListener('change', (e) => {
+        handleFallbackFiles(e.target.files);
+      });
+
+      // サンプルリセットボタン
+      document.getElementById('loadSampleBtn').addEventListener('click', () => {
+        applyNewDataset(createSampleDataset(), 'サンプルデータ表示中');
+        showToast('サンプルデータに戻しました');
+      });
+
+      // フィルタ解除
+      document.getElementById('clearExtFilterBtn').addEventListener('click', () => {
+        selectedExtFilter = null;
+        renderAll();
+      });
+
+      // チャート切替 (サンバースト / ツリーマップ)
+      const sunburstBtn = document.getElementById('modeSunburstBtn');
+      const treemapBtn = document.getElementById('modeTreemapBtn');
+      sunburstBtn.addEventListener('click', () => {
+        chartMode = 'sunburst';
+        sunburstBtn.className = 'px-2.5 py-1.5 rounded-lg font-medium bg-indigo-600 text-white transition cursor-pointer';
+        treemapBtn.className = 'px-2.5 py-1.5 rounded-lg font-medium text-slate-400 hover:text-white transition cursor-pointer';
+        renderChart(getCurrentNode());
+      });
+      treemapBtn.addEventListener('click', () => {
+        chartMode = 'treemap';
+        treemapBtn.className = 'px-2.5 py-1.5 rounded-lg font-medium bg-indigo-600 text-white transition cursor-pointer';
+        sunburstBtn.className = 'px-2.5 py-1.5 rounded-lg font-medium text-slate-400 hover:text-white transition cursor-pointer';
+        renderChart(getCurrentNode());
+      });
+
+      // Rust JSONモーダル制御
+      const rustModal = document.getElementById('rustModal');
+      document.getElementById('openRustModalBtn').addEventListener('click', () => {
+        rustModal.classList.remove('hidden');
+        rustModal.classList.add('flex');
+      });
+      document.getElementById('closeRustModalBtn').addEventListener('click', () => {
+        rustModal.classList.add('hidden');
+        rustModal.classList.remove('flex');
+      });
+
+      document.getElementById('jsonFileInput').addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          document.getElementById('jsonPasteArea').value = ev.target.result;
+        };
+        reader.readAsText(file);
+      });
+
+      document.getElementById('importJsonBtn').addEventListener('click', () => {
+        try {
+          const rawText = document.getElementById('jsonPasteArea').value.trim();
+          if (!rawText) return;
+          const parsed = JSON.parse(rawText);
+          const enriched = enrichTree(parsed, '');
+          applyNewDataset(enriched, `Rust JSON: ${enriched.name}`);
+          rustModal.classList.add('hidden');
+          rustModal.classList.remove('flex');
+          showToast('JSONデータの可視化に成功しました');
+        } catch (err) {
+          showToast('JSONの形式が正しくありません: ' + err.message);
+        }
+      });
+
+      document.getElementById('copyRustCodeBtn').addEventListener('click', () => {
+        const code = document.getElementById('rustSnippetCode').textContent;
+        const textarea = document.createElement('textarea');
+        textarea.value = code;
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+        showToast('Rustスニペットをクリップボードにコピーしました');
+      });
+    });
+  </script>
+</body>
+</html>
